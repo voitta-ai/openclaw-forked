@@ -1,4 +1,8 @@
-import { beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import type { ExecApprovalFollowupTarget } from "./bash-tools.exec-host-shared.js";
 import type { ExecApprovalFollowupFactory } from "./bash-tools.exec-types.js";
 
@@ -1153,5 +1157,84 @@ EOF`,
     });
     expect(sendExecApprovalFollowupResultMock).toHaveBeenCalledTimes(1);
     expect(runExecProcessMock).not.toHaveBeenCalled();
+  });
+
+  describe("yolt gate", () => {
+    const python3Available = (() => {
+      try {
+        execFileSync("python3", ["--version"], { stdio: "ignore" });
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    const FIXTURE = [
+      "import json, sys",
+      "cmd = sys.argv[1] if len(sys.argv) > 1 else ''",
+      "decision = 'unsafe' if 'push' in cmd else 'safe'",
+      "print(json.dumps({'decision': decision, 'reason': cmd}))",
+    ].join("\n");
+    let repoPath: string;
+
+    beforeEach(() => {
+      repoPath = fs.mkdtempSync(path.join(os.tmpdir(), "yolt-gw-"));
+      fs.mkdirSync(path.join(repoPath, "hooks"), { recursive: true });
+      fs.writeFileSync(path.join(repoPath, "hooks", "grammar_classifier.py"), FIXTURE);
+      // Drive a clean allowlist miss: no durable approval, approval required on miss.
+      hasDurableExecApprovalMock.mockReturnValue(false);
+      requiresExecApprovalMock.mockImplementation(
+        (...args: unknown[]) => !(args[0] as { allowlistSatisfied: boolean }).allowlistSatisfied,
+      );
+      evaluateShellAllowlistMock.mockReturnValue({
+        allowlistMatches: [],
+        analysisOk: true,
+        allowlistSatisfied: false,
+        segments: [{ resolution: null, argv: ["gh", "pr", "list"] }],
+        segmentAllowlistEntries: [],
+      });
+      buildEnforcedShellCommandMock.mockReturnValue({ ok: true, command: "gh pr list" });
+      resolveExecHostApprovalContextMock.mockReturnValue({
+        approvals: { allowlist: [], file: { version: 1, agents: {} } },
+        hostSecurity: "allowlist",
+        hostAsk: "on-miss",
+        askFallback: "deny",
+      });
+    });
+
+    afterEach(() => {
+      fs.rmSync(repoPath, { recursive: true, force: true });
+    });
+
+    it.runIf(python3Available)(
+      "auto-allows a read-only allowlist miss without approval",
+      async () => {
+        const result = await runGatewayAllowlist({
+          command: "gh pr list",
+          ask: "on-miss",
+          yolt: { enabled: true, repoPath },
+        });
+        expect(createAndRegisterDefaultExecApprovalRequestMock).not.toHaveBeenCalled();
+        expect(result.execCommandOverride).toBe("gh pr list");
+      },
+    );
+
+    it.runIf(python3Available)("still gates a mutating command for approval", async () => {
+      const result = await runGatewayAllowlist({
+        command: "git push origin main",
+        ask: "on-miss",
+        yolt: { enabled: true, repoPath },
+      });
+      expect(createAndRegisterDefaultExecApprovalRequestMock).toHaveBeenCalledTimes(1);
+      expect(result.pendingResult?.details.status).toBe("approval-pending");
+    });
+
+    it("does not auto-allow when the yolt gate is disabled", async () => {
+      const result = await runGatewayAllowlist({
+        command: "gh pr list",
+        ask: "on-miss",
+      });
+      expect(createAndRegisterDefaultExecApprovalRequestMock).toHaveBeenCalledTimes(1);
+      expect(result.pendingResult?.details.status).toBe("approval-pending");
+    });
   });
 });

@@ -22,6 +22,7 @@ import {
   type ExecAutoReviewInput,
 } from "../infra/exec-auto-review.js";
 import type { SafeBinProfile } from "../infra/exec-safe-bin-policy.js";
+import { classifyExecCommandWithYolt } from "../infra/exec-yolt-classifier.js";
 import { INTERNAL_MESSAGE_CHANNEL, normalizeMessageChannel } from "../utils/message-channel.js";
 import { markBackgrounded, tail } from "./bash-process-registry.js";
 import {
@@ -91,6 +92,13 @@ export type ProcessGatewayAllowlistParams = {
   maxOutput: number;
   pendingMaxOutput: number;
   trustedSafeBinDirs?: ReadonlySet<string>;
+  /** YOLT static read/write classifier config (tools.exec.yolt). */
+  yolt?: {
+    enabled?: boolean;
+    repoPath?: string;
+    pythonBin?: string;
+    timeoutMs?: number;
+  };
 };
 
 export type ProcessGatewayAllowlistResult = {
@@ -354,8 +362,30 @@ export async function processGatewayAllowlist(
   });
   const allowlistMatches = allowlistEval.allowlistMatches;
   const analysisOk = allowlistEval.analysisOk;
-  const allowlistSatisfied =
+  let allowlistSatisfied =
     hostSecurity === "allowlist" && analysisOk ? allowlistEval.allowlistSatisfied : false;
+  // YOLT-spirit gate: when the allowlist does not already cover a parseable
+  // command, defer to the voitta-yolt static classifier. A read-only ("safe")
+  // verdict upgrades it to allowlist-satisfied so it runs without approval, the
+  // same way safeBins do. "unsafe"/"unknown" leave the existing approval gate
+  // (and the heredoc / inline-eval / audit-suppression checks below) untouched.
+  if (
+    params.yolt?.enabled === true &&
+    params.yolt.repoPath &&
+    hostSecurity === "allowlist" &&
+    analysisOk &&
+    !allowlistSatisfied
+  ) {
+    const classification = await classifyExecCommandWithYolt({
+      command: params.command,
+      repoPath: params.yolt.repoPath,
+      pythonBin: params.yolt.pythonBin,
+      timeoutMs: params.yolt.timeoutMs,
+    });
+    if (classification.decision === "safe") {
+      allowlistSatisfied = true;
+    }
+  }
   const durableApprovalSatisfied = hasDurableExecApproval({
     analysisOk,
     segmentAllowlistEntries: allowlistEval.segmentAllowlistEntries,
