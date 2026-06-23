@@ -1634,6 +1634,13 @@ export function createExecTool(
       }
 
       if (host === "gateway" && !bypassApprovals) {
+        // Per-channel write-scoping applies only to Slack channels; resolve the
+        // current channel's writeScopes from config so processGatewayAllowlist
+        // can auto-allow in-scope mutating ops.
+        const channelWriteScopes =
+          defaults?.messageProvider === "slack" && defaults.currentChannelId
+            ? defaults.config?.channels?.slack?.channels?.[defaults.currentChannelId]?.writeScopes
+            : undefined;
         const gatewayResult = await processGatewayAllowlist({
           command: params.command,
           workdir,
@@ -1670,6 +1677,7 @@ export function createExecTool(
           pendingMaxOutput,
           trustedSafeBinDirs,
           yolt: defaults?.config?.tools?.exec?.yolt,
+          writeScopes: channelWriteScopes,
         });
         if (gatewayResult.pendingResult) {
           return gatewayResult.pendingResult;
