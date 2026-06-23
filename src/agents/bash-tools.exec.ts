@@ -1669,6 +1669,7 @@ export function createExecTool(
           maxOutput,
           pendingMaxOutput,
           trustedSafeBinDirs,
+          yolt: defaults?.config?.tools?.exec?.yolt,
         });
         if (gatewayResult.pendingResult) {
           return gatewayResult.pendingResult;

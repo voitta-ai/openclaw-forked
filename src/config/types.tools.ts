@@ -329,6 +329,21 @@ export type ExecToolConfig = {
     /** Reviewer timeout in milliseconds (default: 30000). */
     timeoutMs?: number;
   };
+  /**
+   * YOLT-style static read/write classifier (voitta-yolt) consulted before approval.
+   * Auto-allows read-only commands without an enumerated allowlist; mutating/unknown
+   * commands fall through to the existing approval flow.
+   */
+  yolt?: {
+    /** Enable the YOLT classifier gate (default: false). */
+    enabled?: boolean;
+    /** Absolute path to the voitta-yolt clone (contains hooks/grammar_classifier.py). */
+    repoPath?: string;
+    /** Python interpreter used to run the classifier (default: python3). */
+    pythonBin?: string;
+    /** Classifier timeout in milliseconds (default: 5000). */
+    timeoutMs?: number;
+  };
   /** Default time (ms) before an exec command auto-backgrounds. */
   backgroundMs?: number;
   /** Default timeout (seconds) before auto-killing exec commands. */
