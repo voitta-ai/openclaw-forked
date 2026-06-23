@@ -45,6 +45,13 @@ export type SlackChannelConfig = {
   /** Optional tool policy overrides for this channel. */
   tools?: GroupToolPolicyConfig;
   toolsBySender?: GroupToolPolicyBySenderConfig;
+  /**
+   * Per-channel write-scoping for resource-targeted mutating commands. A
+   * mutating command whose extracted target falls within scope is auto-allowed
+   * (and audited) instead of prompting for approval; reads are always allowed.
+   * github entries are `owner/name` or `owner/*`.
+   */
+  writeScopes?: { github?: string[] };
   /** Allow bot-authored messages to trigger replies (default: false). Set to "mentions" to only allow bot messages that @mention this bot. */
   allowBots?: boolean | "mentions";
   /** Sliding-window bot-pair loop guard for accepted bot-authored Slack messages. */

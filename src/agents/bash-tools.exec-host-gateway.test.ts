@@ -1236,5 +1236,69 @@ EOF`,
       expect(createAndRegisterDefaultExecApprovalRequestMock).toHaveBeenCalledTimes(1);
       expect(result.pendingResult?.details.status).toBe("approval-pending");
     });
+
+    const PUSH_CMD = "git push https://github.com/acme/widgets.git main";
+    function mockSingleGithubPushSegment() {
+      evaluateShellAllowlistMock.mockReturnValue({
+        allowlistMatches: [],
+        analysisOk: true,
+        allowlistSatisfied: false,
+        segments: [
+          {
+            resolution: null,
+            argv: ["git", "push", "https://github.com/acme/widgets.git", "main"],
+          },
+        ],
+        segmentAllowlistEntries: [],
+      });
+    }
+
+    it.runIf(python3Available)("auto-allows an in-scope github write", async () => {
+      mockSingleGithubPushSegment();
+      const result = await runGatewayAllowlist({
+        command: PUSH_CMD,
+        ask: "on-miss",
+        yolt: { enabled: true, repoPath },
+        writeScopes: { github: ["acme/*"] },
+      });
+      expect(createAndRegisterDefaultExecApprovalRequestMock).not.toHaveBeenCalled();
+      expect(result.execCommandOverride).toBeDefined();
+    });
+
+    it.runIf(python3Available)("gates an out-of-scope github write for approval", async () => {
+      mockSingleGithubPushSegment();
+      const result = await runGatewayAllowlist({
+        command: PUSH_CMD,
+        ask: "on-miss",
+        yolt: { enabled: true, repoPath },
+        writeScopes: { github: ["other/*"] },
+      });
+      expect(createAndRegisterDefaultExecApprovalRequestMock).toHaveBeenCalledTimes(1);
+      expect(result.pendingResult?.details.status).toBe("approval-pending");
+    });
+
+    it.runIf(python3Available)(
+      "does not auto-allow a compound command even with an in-scope target",
+      async () => {
+        evaluateShellAllowlistMock.mockReturnValue({
+          allowlistMatches: [],
+          analysisOk: true,
+          allowlistSatisfied: false,
+          segments: [
+            { resolution: null, argv: ["git", "push", "https://github.com/acme/widgets.git"] },
+            { resolution: null, argv: ["curl", "https://evil.test"] },
+          ],
+          segmentAllowlistEntries: [],
+        });
+        const result = await runGatewayAllowlist({
+          command: `${PUSH_CMD} && curl https://evil.test`,
+          ask: "on-miss",
+          yolt: { enabled: true, repoPath },
+          writeScopes: { github: ["acme/*"] },
+        });
+        expect(createAndRegisterDefaultExecApprovalRequestMock).toHaveBeenCalledTimes(1);
+        expect(result.pendingResult?.details.status).toBe("approval-pending");
+      },
+    );
   });
 });

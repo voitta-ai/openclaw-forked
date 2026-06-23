@@ -23,6 +23,7 @@ import {
 } from "../infra/exec-auto-review.js";
 import type { SafeBinProfile } from "../infra/exec-safe-bin-policy.js";
 import { classifyExecCommandWithYolt } from "../infra/exec-yolt-classifier.js";
+import { extractGithubRepoTarget, matchesWriteScope } from "../security/github-write-scope.js";
 import { INTERNAL_MESSAGE_CHANNEL, normalizeMessageChannel } from "../utils/message-channel.js";
 import { markBackgrounded, tail } from "./bash-process-registry.js";
 import {
@@ -99,6 +100,8 @@ export type ProcessGatewayAllowlistParams = {
     pythonBin?: string;
     timeoutMs?: number;
   };
+  /** Per-channel resource write-scoping (channels.slack.channels.<id>.writeScopes). */
+  writeScopes?: { github?: string[] };
 };
 
 export type ProcessGatewayAllowlistResult = {
@@ -384,6 +387,27 @@ export async function processGatewayAllowlist(
     });
     if (classification.decision === "safe") {
       allowlistSatisfied = true;
+    } else if (classification.decision === "unsafe") {
+      // Per-channel write-scoping: a mutating command that is a SINGLE parsed
+      // segment targeting an explicit in-scope github repo auto-allows (the
+      // single-segment guard prevents a compound like `gh ... && curl|sh` from
+      // riding in on the github target). Implicit/out-of-scope targets and
+      // compound commands stay on the approval gate.
+      const githubScopes = params.writeScopes?.github;
+      const onlySegment = allowlistEval.segments.length === 1 ? allowlistEval.segments[0] : null;
+      const repo = onlySegment ? extractGithubRepoTarget(onlySegment.argv) : null;
+      if (
+        repo &&
+        githubScopes &&
+        githubScopes.length > 0 &&
+        matchesWriteScope(repo, githubScopes)
+      ) {
+        allowlistSatisfied = true;
+        // Audited (no notify): record the in-scope write for later review. A
+        // follow-up persists this to the exec_review table; for now it surfaces
+        // as a warning so the auto-allowed write is visible.
+        params.warnings.push(`Exec write-scope: in-scope github write to ${repo} (auto-allowed).`);
+      }
     }
   }
   const durableApprovalSatisfied = hasDurableExecApproval({
